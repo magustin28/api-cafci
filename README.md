@@ -94,6 +94,11 @@ Para que el primer llamado en frío no corte, el DDL de `serie_fondo.sql` sube e
 esa función (`alter function serie_fondo(bigint) set statement_timeout = '30s';`). Hay que
 correrlo una vez en el SQL Editor.
 
+**Opción definitiva (sin timeout):** `docs/sql/serie_cuotaparte.sql` crea una tabla normalizada
+`(cafci, fecha, valor, fondo, moneda)` que se mantiene al día con un trigger al guardar cada
+planilla. Con eso la RPC pasa a ser un lookup por índice (milisegundos) en vez de recorrer el
+JSONB de las 215 planillas (4-7 s). Es opcional y no cambia el endpoint.
+
 ### Respuesta de `/api/fondos`
 
 ```jsonc
@@ -480,6 +485,7 @@ cafci-api/
 ├── test/serie.test.js    # tests de la serie histórica (normalización, búsqueda y recorte)
 ├── docs/sql/cafci_ids.sql  # (local, no versionado) DDL de la tabla cafci_ids
 ├── docs/sql/serie_fondo.sql # (local, no versionado) función SQL de la serie histórica
+├── docs/sql/serie_cuotaparte.sql # (local, no versionado) tabla normalizada de la serie (opcional)
 ├── docs/operacion.md     # (local, no versionado) claves, tablas internas y rotación
 ├── docs/otherFunctions.md # (local, no versionado) endpoints de desarrollo (referencia)
 ├── .env.example          # plantilla de variables de entorno
