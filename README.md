@@ -97,7 +97,9 @@ correrlo una vez en el SQL Editor.
 **Opción definitiva (sin timeout):** `docs/sql/serie_cuotaparte.sql` crea una tabla normalizada
 `(cafci, fecha, valor, fondo, moneda)` que se mantiene al día con un trigger al guardar cada
 planilla. Con eso la RPC pasa a ser un lookup por índice (milisegundos) en vez de recorrer el
-JSONB de las 215 planillas (4-7 s). Es opcional y no cambia el endpoint.
+JSONB de las 215 planillas (4-7 s). Es opcional y no cambia el endpoint. El script habilita **RLS
+sin políticas** y revoca los permisos que Supabase da por defecto a `anon`/`authenticated`, así la
+tabla queda solo para el backend (la API usa la clave secreta, que saltea RLS).
 
 ### Respuesta de `/api/fondos`
 
