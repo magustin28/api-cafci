@@ -81,6 +81,19 @@ una vez en el SQL Editor): lee `planillas_cafci` y desarma el JSONB al vuelo, si
 nuevas. Si la función todavía no existe, la API cae a un fallback en memoria (más lento) y lo
 avisa por consola. El resultado se cachea 10 minutos en memoria.
 
+**Timeout de la RPC.** La función recorre el JSONB de TODAS las planillas, así que en frío
+puede rozar el `statement_timeout` de 8 s del rol anon de Supabase y cortar con `57014`
+(`canceling statement due to statement timeout`). En ese caso la API:
+- reintenta la RPC una vez: el primer intento deja las páginas en la caché de Postgres, así que
+  el segundo entra tibio y termina bien;
+- comparte UNA sola llamada entre pedidos simultáneos de la misma serie (dedup);
+- si aun así falla, responde **503** (transitorio) con `{ "error": "La serie tardó demasiado…" }`
+  para que el cliente reintente. Un error que no sea timeout responde 502.
+
+Para que el primer llamado en frío no corte, el DDL de `serie_fondo.sql` sube el techo SOLO a
+esa función (`alter function serie_fondo(bigint) set statement_timeout = '30s';`). Hay que
+correrlo una vez en el SQL Editor.
+
 ### Respuesta de `/api/fondos`
 
 ```jsonc

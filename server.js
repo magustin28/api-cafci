@@ -197,10 +197,22 @@ app.get("/api/fechas", async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 const SERIE_TTL_MS = 10 * 60 * 1000;
 const serieCache = new Map(); // clave -> { ts, respuesta }
+const serieEnVuelo = new Map(); // clave -> Promise en curso (dedup de pedidos simultáneos)
 
 // La RPC no existe hasta que se corre el DDL: PostgREST responde 42883.
 function esFuncionInexistente(error) {
   return error?.code === "42883" || /does not exist|no existe/i.test(error?.message || "");
+}
+
+// La RPC recorre el JSONB de TODAS las planillas, así que en frío puede rozar el
+// statement_timeout de Supabase (8 s en el rol anon) y cortar con el código 57014.
+// El primer intento deja las páginas en la caché de Postgres: el reintento entra
+// tibio y termina bien. Sólo se reintenta por timeout; cualquier otro error se
+// propaga tal cual (y el fallback decide según el caso).
+const SERIE_RPC_INTENTOS = 2;
+
+function esTimeoutRpc(error) {
+  return error?.code === "57014" || /statement timeout|canceling statement|timed out|timeout/i.test(error?.message || "");
 }
 
 // Arma la respuesta con el mismo formato para los dos caminos (RPC y fallback).
@@ -218,12 +230,21 @@ function armarRespuestaSerie(cafci, puntos, fondo, moneda, limite) {
 }
 
 async function serieConRpc(cafci, limite) {
-  const { data, error } = await supabase.rpc("serie_fondo", { p_cafci: cafci });
-  if (error) throw error;
-  const filas = data || [];
-  const puntos = filas.map((f) => ({ fecha: f.fecha, valor: Number(f.valor) }));
-  const ultimo = filas[filas.length - 1];
-  return armarRespuestaSerie(cafci, puntos, ultimo?.fondo ?? null, ultimo?.moneda ?? null, limite);
+  let ultimoError;
+  for (let intento = 1; intento <= SERIE_RPC_INTENTOS; intento++) {
+    const { data, error } = await supabase.rpc("serie_fondo", { p_cafci: cafci });
+    if (!error) {
+      const filas = data || [];
+      const puntos = filas.map((f) => ({ fecha: f.fecha, valor: Number(f.valor) }));
+      const ultimaFila = filas[filas.length - 1];
+      return armarRespuestaSerie(cafci, puntos, ultimaFila?.fondo ?? null, ultimaFila?.moneda ?? null, limite);
+    }
+    ultimoError = error;
+    if (!esTimeoutRpc(error)) throw error;
+    console.warn(`serie: la RPC cortó por timeout (intento ${intento}/${SERIE_RPC_INTENTOS})`);
+    if (intento < SERIE_RPC_INTENTOS) await new Promise((r) => setTimeout(r, 500));
+  }
+  throw ultimoError;
 }
 
 // Fallback: si la RPC todavía no existe, se leen las últimas planillas y se
@@ -241,6 +262,17 @@ async function serieConFallback(cafci, limite) {
   return armarRespuestaSerie(cafci, puntos, fondo, moneda, limite);
 }
 
+// Serie por RPC y, si la función todavía no existe, por el fallback en memoria.
+async function calcularSerie(cafci, limite) {
+  try {
+    return await serieConRpc(cafci, limite);
+  } catch (error) {
+    if (!esFuncionInexistente(error)) throw error;
+    console.warn("serie: falta la función serie_fondo; se usa el fallback en memoria");
+    return await serieConFallback(cafci, limite);
+  }
+}
+
 app.get("/api/serie/:cafci", async (req, res) => {
   const cafci = normalizarCafci(req.params.cafci);
   if (cafci === null) {
@@ -254,19 +286,26 @@ app.get("/api/serie/:cafci", async (req, res) => {
     return res.json(cacheado.respuesta);
   }
 
+  // Dedup: si dos pedidos de la misma serie llegan juntos (dos pestañas, doble clic,
+  // un reintento del cliente solapado), comparten UNA sola llamada a la RPC en vez de
+  // competir por el timeout entre sí.
+  let enVuelo = serieEnVuelo.get(clave);
+  if (!enVuelo) {
+    enVuelo = calcularSerie(cafci, limite).finally(() => serieEnVuelo.delete(clave));
+    serieEnVuelo.set(clave, enVuelo);
+  }
+
   let respuesta;
   try {
-    respuesta = await serieConRpc(cafci, limite);
+    respuesta = await enVuelo;
   } catch (error) {
-    if (!esFuncionInexistente(error)) {
-      return res.status(502).json({ error: "No se pudo leer la serie", detalle: error.message });
-    }
-    console.warn("serie: falta la función serie_fondo; se usa el fallback en memoria");
-    try {
-      respuesta = await serieConFallback(cafci, limite);
-    } catch (errorFallback) {
-      return res.status(502).json({ error: "No se pudo leer la serie", detalle: errorFallback.message });
-    }
+    // Un timeout NO es "no se pudo": se responde 503 para que el dashboard reintente
+    // en vez de mostrar la serie como inexistente.
+    const porTimeout = esTimeoutRpc(error);
+    return res.status(porTimeout ? 503 : 502).json({
+      error: porTimeout ? "La serie tardó demasiado; probá de nuevo en unos segundos" : "No se pudo leer la serie",
+      detalle: error.message,
+    });
   }
 
   if (!respuesta.puntos.length) {
