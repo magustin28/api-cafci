@@ -76,30 +76,30 @@ El parser vive en **`lib/leerExcel.js`** (lo comparten `server.js`, `descargar.j
 }
 ```
 
-La serie la calcula la función SQL `serie_fondo` (ver `docs/sql/serie_fondo.sql`, se corre
-una vez en el SQL Editor): lee `planillas_cafci` y desarma el JSONB al vuelo, sin tablas
-nuevas. Si la función todavía no existe, la API cae a un fallback en memoria (más lento) y lo
-avisa por consola. El resultado se cachea 10 minutos en memoria.
+La serie la calcula la función SQL `serie_fondo`, que lee la tabla normalizada `serie_cuotaparte`
+(ver `docs/sql/serie_cuotaparte.sql`, se corre una vez en el SQL Editor). La consulta es un lookup
+por índice sobre la PK: menos de 1 ms. Si la función todavía no existe, la API cae a un fallback en
+memoria (recorre hasta 400 planillas: mucho más lento) y lo avisa por consola. El resultado se
+cachea 10 minutos en memoria.
 
-**Timeout de la RPC.** La función recorre el JSONB de TODAS las planillas, así que en frío
-puede rozar el `statement_timeout` de 8 s del rol anon de Supabase y cortar con `57014`
-(`canceling statement due to statement timeout`). En ese caso la API:
+**Timeout de la RPC.** Es una defensa heredada de la primera versión de la función (que recorría el
+JSONB de todas las planillas y rozaba el `statement_timeout` de 8 s de Supabase, cortando con
+`57014`). Con la tabla normalizada ya no debería dispararse, pero se conserva por si el endpoint
+vuelve al camino lento. En ese caso la API:
 - reintenta la RPC una vez: el primer intento deja las páginas en la caché de Postgres, así que
   el segundo entra tibio y termina bien;
 - comparte UNA sola llamada entre pedidos simultáneos de la misma serie (dedup);
 - si aun así falla, responde **503** (transitorio) con `{ "error": "La serie tardó demasiado…" }`
   para que el cliente reintente. Un error que no sea timeout responde 502.
 
-Para que el primer llamado en frío no corte, el DDL de `serie_fondo.sql` sube el techo SOLO a
-esa función (`alter function serie_fondo(bigint) set statement_timeout = '30s';`). Hay que
-correrlo una vez en el SQL Editor.
+`docs/sql/serie_cuotaparte.sql` crea la tabla `(cafci, fecha, valor, fondo, moneda)`, la mantiene al
+día con un trigger al guardar cada planilla y deja la RPC leyéndola. El script habilita **RLS sin
+políticas** y revoca los permisos que Supabase da por defecto a `anon`/`authenticated`, así la tabla
+queda solo para el backend (la API usa la clave secreta, que saltea RLS).
 
-**Opción definitiva (sin timeout):** `docs/sql/serie_cuotaparte.sql` crea una tabla normalizada
-`(cafci, fecha, valor, fondo, moneda)` que se mantiene al día con un trigger al guardar cada
-planilla. Con eso la RPC pasa a ser un lookup por índice (milisegundos) en vez de recorrer el
-JSONB de las 215 planillas (4-7 s). Es opcional y no cambia el endpoint. El script habilita **RLS
-sin políticas** y revoca los permisos que Supabase da por defecto a `anon`/`authenticated`, así la
-tabla queda solo para el backend (la API usa la clave secreta, que saltea RLS).
+> **Ojo:** `docs/sql/serie_fondo.sql` quedó **obsoleto**. Es la primera versión de la función
+> (recorría el JSONB al vuelo) y, como usa `create or replace`, volver a correrlo **pisa la función
+> buena con la lenta** y vuelven los 502/503. Se conserva sólo como referencia histórica.
 
 ### Respuesta de `/api/fondos`
 
@@ -486,8 +486,8 @@ cafci-api/
 ├── test/ids.test.js      # tests del mapa de ids (armado y enriquecido del payload)
 ├── test/serie.test.js    # tests de la serie histórica (normalización, búsqueda y recorte)
 ├── docs/sql/cafci_ids.sql  # (local, no versionado) DDL de la tabla cafci_ids
-├── docs/sql/serie_fondo.sql # (local, no versionado) función SQL de la serie histórica
-├── docs/sql/serie_cuotaparte.sql # (local, no versionado) tabla normalizada de la serie (opcional)
+├── docs/sql/serie_fondo.sql # (local, no versionado) OBSOLETO: 1a version de la funcion (no correr)
+├── docs/sql/serie_cuotaparte.sql # (local, no versionado) tabla normalizada + funcion serie_fondo (en uso)
 ├── docs/operacion.md     # (local, no versionado) claves, tablas internas y rotación
 ├── docs/otherFunctions.md # (local, no versionado) endpoints de desarrollo (referencia)
 ├── .env.example          # plantilla de variables de entorno
