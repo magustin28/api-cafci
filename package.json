@@ -14,7 +14,7 @@
     "descargar": "node descargar.js",
     "historico": "node cargar-historico.js",
     "historico-cnv": "node cargar-historico-cnv.js",
-    "check": "node --check server.js && node --check descargar.js && node --check cargar-historico.js && node --check cargar-historico-cnv.js",
+    "check": "node --check server.js && node --check descargar.js && node --check cargar-historico.js && node --check cargar-historico-cnv.js && node --check lib/cartera.js",
     "test": "node --test"
   },
   "dependencies": {

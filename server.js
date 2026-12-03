@@ -9,6 +9,7 @@ const { claveDePlanilla, guardarPlanilla, resolverFechaArchivo } = require("./li
 const { slimear } = require("./lib/slim");
 const { refrescarIds, obtenerMapa, enriquecerConIds } = require("./lib/ids");
 const { normalizarCafci, extraerSerie, recortar } = require("./lib/serie");
+const { obtenerCartera } = require("./lib/cartera");
 const pkg = require("./package.json");
 
 const startedAt = new Date();
@@ -323,6 +324,37 @@ app.get("/api/serie/:cafci", async (req, res) => {
 });
 
 // ─────────────────────────────────────────────────────────────
+// GET /api/cartera/:cafci → composición de cartera del fondo.
+// La cartera NO viene en la planilla: se baja de la ficha pública de CAFCI la
+// PRIMERA vez que se pide y queda cacheada (24 h en memoria + tabla
+// cartera_fondos, ver lib/cartera.js). Por eso el primer pedido de un fondo
+// tarda unos cientos de ms y los siguientes salen al instante.
+// 404 cuando el fondo no está en el catálogo de CAFCI o no publica la cartera.
+// ─────────────────────────────────────────────────────────────
+app.get("/api/cartera/:cafci", async (req, res) => {
+  const cafci = normalizarCafci(req.params.cafci);
+  if (cafci === null) {
+    return res.status(400).json({ error: "El código CAFCI debe ser un entero positivo" });
+  }
+
+  let resultado;
+  try {
+    resultado = await obtenerCartera(supabase, cafci);
+  } catch (error) {
+    console.error("cartera:", error.message);
+    return res.status(502).json({ error: "No se pudo leer la composición de cartera", detalle: error.message });
+  }
+
+  if (resultado.estado === "sin-fondo") {
+    return res.status(404).json({ error: `El código CAFCI ${cafci} no está en el catálogo de CAFCI` });
+  }
+  if (resultado.estado === "sin-cartera") {
+    return res.status(404).json({ error: "El fondo no publica composición de cartera" });
+  }
+  res.json(resultado.respuesta);
+});
+
+// ─────────────────────────────────────────────────────────────
 // Mapa de ids de CAFCI (idClase → idFondo), para el link a la ficha.
 // GET /api/ids → estado + mapa. POST /api/ids/refrescar → fuerza la descarga.
 // ─────────────────────────────────────────────────────────────
@@ -355,7 +387,7 @@ app.get("/", (req, res) => {
     api: pkg.name,
     version: pkg.version,
     node: process.version,
-    endpoints: ["/api/fondos", "/api/fondos/:fecha", "/api/fechas", "/api/serie/:cafci", "/api/ids", "/health", "/health/db", "POST /api/descargar", "POST /api/ids/refrescar"],
+    endpoints: ["/api/fondos", "/api/fondos/:fecha", "/api/fechas", "/api/serie/:cafci", "/api/cartera/:cafci", "/api/ids", "/health", "/health/db", "POST /api/descargar", "POST /api/ids/refrescar"],
     repo: "https://github.com/magustin28/api-cafci",
   });
 });

@@ -53,6 +53,7 @@ El parser vive en **`lib/leerExcel.js`** (lo comparten `server.js`, `descargar.j
 | GET | `/api/fondos/:fecha` | Día específico, `YYYY-MM-DD` (ej. `/api/fondos/2026-10-14`). Acepta `?fields=slim` |
 | GET | `/api/fechas` | Fechas disponibles, ascendente, `YYYY-MM-DD` |
 | GET | `/api/serie/:cafci` | Serie histórica de un fondo por **código CAFCI**. Acepta `?limite=N` (últimos N puntos). 404 si el código no existe en ninguna planilla |
+| GET | `/api/cartera/:cafci` | Composición de cartera del fondo (activos y porcentajes). Se baja de la ficha pública de CAFCI la **primera** vez que se pide y queda cacheada. 404 si el código no está en el catálogo o el fondo no publica la cartera |
 | GET | `/api/ids` | Mapa `idClase → idFondo` de CAFCI (una sola fila en `cafci_ids`). 404 si todavía no se refrescó |
 | POST | `/api/ids/refrescar` | Fuerza el refresco del mapa desde el catálogo de CAFCI (`Authorization: Bearer <CRON_TOKEN>`). Con `?forzar=1` ignora el ETag |
 | GET | `/health` | **Liveness** — sin acceso a red, responde siempre en < 5 s |
@@ -100,6 +101,37 @@ queda solo para el backend (la API usa la clave secreta, que saltea RLS).
 > **Ojo:** `docs/sql/serie_fondo.sql` quedó **obsoleto**. Es la primera versión de la función
 > (recorría el JSONB al vuelo) y, como usa `create or replace`, volver a correrlo **pisa la función
 > buena con la lenta** y vuelven los 502/503. Se conserva sólo como referencia histórica.
+
+### Respuesta de `/api/cartera/:cafci`
+
+```jsonc
+{
+  "cafci": 308,
+  "fecha": "2026-11-05",         // el "Valores al …" que publica la ficha (null si no lo trae)
+  "items": [                     // de mayor a menor, en el orden que publica CAFCI
+    { "nombre": "Cta Cte $ Rem Bco Credicoop", "porcentaje": 13.9 },
+    { "nombre": "Pzo Fi $ Bco Nacion", "porcentaje": 13.4 }
+  ],
+  "total": 17,                   // cantidad de activos
+  "porcentajeTotal": 100         // suma de los porcentajes (la cartera suele cerrar en 100)
+}
+```
+
+**De dónde sale.** La cartera **no** está en la planilla diaria (ninguna de sus 50 claves la trae),
+así que se scrapea la ficha pública de CAFCI
+(`https://estadisticas.cafci.org.ar/fondos/{idFondo}?clase={código CAFCI}`): los datos vienen como
+JSON escapado en el atributo `data-pie-chart-items-value` de un `<canvas>`, así que alcanza con
+desescaparlo y parsearlo (no hace falta un navegador headless). El `idFondo` sale del mapa de
+`/api/ids`; hacen falta **los dos** ids porque colisionan entre sí (el fondo padre `1856` es BAVSA,
+pero el CAFCI `1856` es Premier Performance). Todo el parseo vive en `lib/cartera.js`.
+
+**Caché.** La cartera es **mensual** (CAFCI la publica con ~1 mes de rezago: la ficha del 27/11 traía
+"Valores al 30/10"), así que se guarda **24 h en memoria** y **7 días en la tabla `cartera_fondos`**
+(ver `docs/sql/cartera_fondos.sql`). La fila la escribe la API **a demanda**: no hay cron ni recorrido
+de los 4.400 fondos. Un fondo que no publica cartera responde 404 y se recuerda 6 h en memoria para
+no golpear la ficha en cada apertura; los pedidos simultáneos del mismo fondo comparten una sola
+descarga (dedup). Si la tabla todavía no existe, el endpoint funciona igual (scrapea y lo avisa por
+consola), igual que `/api/serie` con su RPC.
 
 ### Respuesta de `/api/fondos`
 
