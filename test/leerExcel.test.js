@@ -8,6 +8,10 @@
 //    fila  9 (índice  8) → sub-encabezados ("Actual" y las fechas de referencia)
 //    fila 12 (índice 11) → E12 = fecha del archivo
 //    fila 13 en adelante → categoría (fila de un solo valor) y luego sus fondos
+//
+//  La copia que archiva la CNV es el MISMO archivo una fila más arriba (rango A2 en vez de A1:
+//  encabezado en las filas 7-8 y fecha en E11). El parser busca el encabezado, así que se lee
+//  igual; ver `excelDePrueba(false, 1)`.
 // ─────────────────────────────────────────────────────────────
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -47,8 +51,10 @@ function filaFondo(nombre, cnv, clasif, valor, var1, patrimonio) {
   return f;
 }
 
-// Excel mínimo (en memoria) con la misma forma que el de CAFCI
-function excelDePrueba(encabezadoDisperso = false) {
+// Excel mínimo (en memoria) con la misma forma que el de CAFCI.
+// `filasMenos` quita filas de título de arriba: replica la copia de la CNV, que es el mismo archivo
+// con una fila menos (su rango empieza en A2 en vez de A1).
+function excelDePrueba(encabezadoDisperso = false, filasMenos = 0) {
   const filas = [];
   // filas 1..7: título y notas de la planilla. En el archivo real NO están vacías (si el
   // fixture las dejara vacías, xlsx recortaría el rango de la hoja y todo quedaría
@@ -62,7 +68,7 @@ function excelDePrueba(encabezadoDisperso = false) {
     "Valores en miles de cuotapartes",
     "Ver advertencia al pie",
   ];
-  for (const t of TITULOS) filas.push([t]);
+  for (const t of TITULOS.slice(filasMenos)) filas.push([t]);
 
   // fila 8: encabezados de grupo. Por defecto cada grupo se repite a lo ancho de sus
   // columnas (como en el archivo real de CAFCI). Con encabezadoDisperso = true el grupo se
@@ -219,6 +225,37 @@ test("leerExcel: con el encabezado disperso (celdas vacías) igual arma todas la
   assert.equal(f[`Variacion cuotaparte %_${REF_VAR1}`], 0.125);
   assert.equal(f[`Patrimonio_${REF_PATR}`], 790406962);
   assert.equal(f["Patrimonio_Actual"], 790407962);
+});
+
+test("leerExcel: la copia de la CNV (el mismo archivo una fila más arriba) se lee igual", () => {
+  // CAFCI publica el archivo con el rango en A1 y la CNV lo archiva con el rango en A2 (una fila
+  // menos): el encabezado y la fecha caen un renglón más arriba. El parser busca el encabezado.
+  const cafci = leerExcel(excelDePrueba());
+  const cnv = leerExcel(excelDePrueba(false, 1));
+
+  assert.equal(cnv.fechaArchivo, FECHA_ARCHIVO);
+  assert.deepEqual(cnv.referencias, cafci.referencias);
+  assert.deepEqual(
+    cnv.listado_fondos.map((c) => c.categoria_fondo),
+    cafci.listado_fondos.map((c) => c.categoria_fondo)
+  );
+  assert.deepEqual(
+    cnv.listado_fondos.map((c) => c.fondos.length),
+    cafci.listado_fondos.map((c) => c.fondos.length)
+  );
+  assert.deepEqual(cnv.listado_fondos[0].fondos[0], cafci.listado_fondos[0].fondos[0]);
+});
+
+test("leerExcel: si el Excel no tiene el encabezado (no es una planilla) devuelve vacío", () => {
+  const filas = [["Un archivo cualquiera"], ["con dos filas de texto"]];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(filas), "Hoja1");
+  const res = leerExcel(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }));
+
+  assert.deepEqual(res.listado_fondos, []);
+  assert.equal(res.fechaArchivo, null);
+  // Sin fecha ni categorías: validarPlanilla se queja (primero por la fecha, que es su primer chequeo)
+  assert.throws(() => validarPlanilla(res, 1), /no trae la fecha del archivo/);
 });
 
 test("convertirFecha: convierte DD/MM/AA y DD/MM/AAAA a YYYY-MM-DD", () => {

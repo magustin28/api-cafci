@@ -485,7 +485,7 @@ campo por campo** contra la respuesta completa). `test/ids.test.js` cubre el map
 `cafci`). `test/planilla.test.js` cubre `lib/planilla.js`:
 que la clave sea la **fecha del archivo** (y no la del run) y los casos crear / actualizar / sin
 cambios, incluidos los dos incidentes reales: la corrida que cruzó la medianoche (20/10) y los
-feriados. El Excel de prueba se genera **en memoria** con la propia librería `xlsx`, replicando la estructura del archivo de CAFCI (fila 8: grupos; fila 9: sub-encabezados con las fechas de referencia; E12: fecha del archivo; de la fila 11 en adelante: categorías y fondos), así que no hay fixture binario que mantener en el repo.
+feriados. El Excel de prueba se genera **en memoria** con la propia librería `xlsx`, replicando la estructura del archivo de CAFCI (fila 8: grupos; fila 9: sub-encabezados con las fechas de referencia; E12: fecha del archivo; de la fila 11 en adelante: categorías y fondos), así que no hay fixture binario que mantener en el repo. El mismo fixture se puede generar una fila más arriba (`excelDePrueba(false, 1)`), que es como llega la copia de la CNV.
 
 Qué se verifica:
 
@@ -493,6 +493,12 @@ Qué se verifica:
 - `convertirFecha`: `DD/MM/AA` y `DD/MM/AAAA`, y formato inválido.
 - `fechaHoy`: formato, y que use la fecha de Argentina y no la de UTC (el día cambia a las 21:00 ART).
 - `validarPlanilla`: falta de fecha, sin categorías, sin fondos, planilla incompleta, mínimo por argumento, y `MIN_FONDOS` del entorno con su valor por defecto (1000).
+
+> **La fila del encabezado se busca, no se asume.** CAFCI publica la planilla con el rango en A1
+> (encabezado en las filas 8-9, fecha en E12). La copia que archiva la CNV —el mismo archivo— viene
+> con el rango en A2: encabezado en las filas 7-8 y fecha en E11. El parser busca la fila que arranca
+> con "Fondo" (columna A) y toma la fecha de la columna E a partir de ahí, así que las dos versiones
+> se leen igual.
 
 > La fila 8 del fixture queda **densa** a propósito: `sheet_to_json` devuelve arrays con huecos en las celdas vacías y el parser arma los nombres con `encabezado1.map(...)`, que saltea los huecos. En el archivo real cada grupo se repite a lo ancho de sus columnas, por eso las claves aparecen completas.
 
